@@ -248,7 +248,7 @@ class App(tk.Tk):
     def _status(self) -> None:
         bar = tk.Frame(self, bg=HEAD, height=26)
         bar.pack(fill="x", side="bottom")
-        self.status = label(bar, "1번 사업설명서와 2번 지난 K-에듀파인 파일을 고르고 F5 를 누르세요.",
+        self.status = label(bar, "1번 사업설명서를 고르고 F5 를 누르세요.",
                             9, False, MUTED, HEAD, anchor="w")
         self.status.pack(side="left", padx=14, pady=4)
         self.hint = label(bar, "", 9, False, FAINT, HEAD, anchor="e")
@@ -330,9 +330,10 @@ class App(tk.Tk):
          "유비스 → 예산요구 → 사업별설명서 → 사업별 설명서 출력 → 부서별(사업별 설명서)",
          "2026사업별 설명서.hwpx",
          [("한글 문서", "*.hwpx")]),
-        ("last_year", "2", "지난 K-에듀파인 입력본·다운로드 파일", "필수",
-         "입력 양식과 비목을 배웁니다. 추경 점검에는 필요 없습니다.",
-         "올해 입력본의 모양을 정하고, 과거에 확정한 원가통계비목을 자동으로 연결합니다. "
+        ("last_year", "2", "지난 K-에듀파인 입력본·다운로드 파일", "선택",
+         "넣지 않아도 됩니다. 비목은 프로그램에 든 사전으로 채웁니다.",
+         "원가통계비목은 프로그램이 미리 배운 사전(작년 확정본·재배정 자료)으로 채웁니다. "
+         "이 파일을 넣으면 입력본을 그 파일 모양 그대로 만들고, 사전에 없는 기록을 더 배웁니다. "
          "여러 부를 선택할 수 있습니다.",
          "K-에듀파인 → 재정사업관리 → 예산관리 → 예산편성 → 사업관리카드 → 세출 조회 → "
          "단위과제카드번호 → 예산편성 → 본예산 → 파일다운로드",
@@ -388,7 +389,7 @@ class App(tk.Tk):
         if key == "last_year":
             self.extra_years = []
             self.settings["extra_years"] = []
-            self.year_note.configure(text="여러 부를 한 번에 고르면 비목이 더 많이 자동으로 채워집니다.",
+            self.year_note.configure(text="비워 두어도 됩니다. 비목은 프로그램에 든 사전으로 채웁니다.",
                                      fg=MUTED)
         store.save(self.settings)
         self._mark_files()
@@ -439,7 +440,7 @@ class App(tk.Tk):
             self.extra_years = files[1:]
             self.year_note.configure(
                 text=(f"{len(files)}부 선택 · 서식 본은 {Path(files[0]).name}" if len(files) > 1
-                      else "한 부만 골랐습니다. 여러 부를 고르면 비목이 더 많이 채워집니다."),
+                      else "이 파일 모양으로 입력본을 만들고, 사전에 없는 비목을 더 배웁니다."),
                 fg=OK if len(files) > 1 else MUTED)
             self._mark_files()
             return
@@ -453,12 +454,10 @@ class App(tk.Tk):
         if self.loading:
             return
         supplement = self.plan_is_supplement()
-        needed = ("plan",) if supplement else ("plan", "last_year")
-        if not all(self.paths[k].get().strip() for k in needed):
+        # 2번 K-에듀파인 파일은 2.18.0 부터 선택이다. 비목은 내장 사전이 채운다.
+        if not self.paths["plan"].get().strip():
             self.show("files")
-            messagebox.showwarning("필수 자료 확인", "1번 사업설명서와 2번 지난 K-에듀파인 파일을 선택해 주세요."
-                                   if not self.paths["plan"].get().strip() or not supplement
-                                   else "1번 사업설명서를 선택해 주세요.")
+            messagebox.showwarning("필수 자료 확인", "1번 사업설명서를 선택해 주세요.")
             return
         missing = [f"{card[1]}번 {card[2]} — {Path(self.paths[card[0]].get().strip()).name}"
                    for card in self.FILE_CARDS

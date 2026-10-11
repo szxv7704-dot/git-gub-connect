@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-VERSION = "2.17.0"
+VERSION = "2.18.0"
 LABEL = "UI개선"
 NAME = f"예산요구_입력본_만들기_{VERSION}_{LABEL}"
 DIST = "dist_ui"          # 기존 dist\ 의 실행 파일을 덮어쓰지 않는다.
@@ -25,7 +25,7 @@ ENTRY = "budget_bridge.py"
 HIDDEN = ["converter", "plan_parser", "edufine_form", "bimok_resolver", "bimok_groups",
           "crosscheck", "ubis_review", "hwpx_native_parser", "ui_common", "settings",
           "report_export", "program_classes", "program_cards", "tutorial", "native_ui", "supplement",
-          "supplement_form", "writing_check"]
+          "supplement_form", "writing_check", "bimok_data"]
 SAMPLES = [
     "(제거)(본예산)부서별사업별 설명서(작성)_2026.9.17_17_42_49.hwpx",
     "(에듀파인)2026세출예산요구내역.xlsx",
@@ -106,6 +106,17 @@ def main() -> None:
         say(f"   {SAMPLE_FOLDER}")
         say()
         stop("그래도 빌드하려면 build_exe.bat 에 --skip-samples 를 붙여 실행하세요.")
+
+    # 내장 비목 사전이 없으면 exe 는 멀쩡히 만들어지지만 비목을 하나도 채우지 못한다.
+    # 조용히 0% 가 되는 것보다 여기서 멈추는 편이 낫다. 사전은 공개 저장소에 없다.
+    if not (HERE / "bimok_data.py").exists():
+        stop("내장 비목 사전(bimok_data.py)이 이 폴더에 없습니다.\n"
+             "       python build_bimok.py <확정본 폴더> <재배정 조회 파일> <목코드 있는 설명서> 로 먼저 만드세요.")
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("bimok_data", HERE / "bimok_data.py")
+    data = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(data)
+    say(f"[사전] 내장 비목 사전 {len(data.ROWS):,}줄 · 자료 {len(data.SOURCES)}부 · {data.BUILT}")
 
     say()
     say("[3/4] 테스트")

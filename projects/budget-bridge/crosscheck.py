@@ -565,7 +565,8 @@ def check_bimok(projects, resolver) -> tuple[Report, dict]:
                 continue
             resolution = resolver.resolve(item.code5, item.name,
                                           parent=parent_name(project.items, index),
-                                          bimok_name=item.bimok_name)
+                                          bimok_name=item.bimok_name,
+                                          chain=item_chain(project, index))
             settled[(project.name, index)] = resolution
             if not resolution.settled:
                 report.add("목표3", "확인 필요", project.name, item.name,
@@ -591,6 +592,18 @@ def issue_row(items, issue) -> int:
         return -1
     same = [position for position, item in enumerate(items) if item.name == issue.item]
     return same[0] if len(same) == 1 else -1
+
+
+def item_chain(project, index: int) -> tuple[str, ...]:
+    """사업명부터 이 항목까지의 이름 경로. 비목을 경로로 찾을 때 쓴다."""
+    items = project.items
+    depth = items[index].depth
+    chain = [items[index].name]
+    for back in range(index - 1, -1, -1):
+        if items[back].depth < depth:
+            chain.insert(0, items[back].name)
+            depth = items[back].depth
+    return (project.name, *chain)
 
 
 def parent_name(items, index: int) -> str:

@@ -132,6 +132,7 @@ class OutputRow:
     basis: str = ""
     amount: Optional[float] = None
     note: str = ""          # 미확정 사유 등 (대본 시트에만 쓴다)
+    inferred: bool = False  # 같은 사업 기록이 아니라 규칙으로 미루어 채운 비목 (대본에 노란 줄)
     charge: str = ""        # 담당. 필터용
     card: str = ""          # 사업(단위과제카드). 필터용
 
@@ -156,6 +157,61 @@ def build_rows(project_name: str, items: Iterable) -> list[OutputRow]:
             amount=item.amount,
         ))
     return rows
+
+
+def blank_template(path: str, year: Optional[int] = None) -> str:
+    """K-에듀파인 세출예산요구내역 다운로드와 같은 머리글의 빈 서식을 만든다.
+
+    2.17.0 까지는 작년 다운로드 파일을 서식 본으로 꼭 넣어야 했다. 비목을 내장 사전이
+    채우게 되면서(2.18.0) 그 파일은 서식 하나 때문에만 필요했다. 머리글 모양은
+    2026 다운로드 파일에서 그대로 옮겼다(열 15개, 2행 머리글, 3행 총계).
+    """
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+
+    this = f"{year}년도" if year else "당해년도"
+    last = f"{year - 1}년도" if year else "전년도"
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "세출예산요구내역"
+    thin = Side(style="thin", color="999999")
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    head = dict(font=Font(name="Dotum", size=9, bold=True, color="FFFFFF"),
+                fill=PatternFill("solid", fgColor="59595B"),
+                alignment=Alignment(horizontal="center", vertical="center", wrap_text=True))
+    total = dict(font=Font(name="Dotum", size=9, bold=True),
+                 fill=PatternFill("solid", fgColor="C9DCED"),
+                 alignment=Alignment(horizontal="center", vertical="center", wrap_text=True))
+    top = {1: "레벨", 2: "순번", 3: "* 사업항목", 5: "* 원가통계\n비목", 7: "* 상세내역",
+           9: f"{last} 예산", 11: f"{this} 요구", 13: "증감\n(②-①)", 14: "연계\n등록", 15: "목적사업\n배분금액"}
+    sub = {9: "산출기초", 10: "금액①", 11: "* 산출기초", 12: "* 금액②"}
+    for column in range(1, 16):
+        for row, labels in ((1, top), (2, sub)):
+            cell = sheet.cell(row, column, labels.get(column))
+            cell.font, cell.fill, cell.alignment, cell.border = (head["font"], head["fill"],
+                                                                 head["alignment"], border)
+        cell = sheet.cell(3, column, "총계" if column == 3 else None)
+        cell.font, cell.fill, cell.alignment, cell.border = (total["font"], total["fill"],
+                                                             total["alignment"], border)
+        if column in (10, 12, 13):
+            cell.number_format = "#,##0_ "
+            cell.alignment = Alignment(horizontal="right", vertical="center")
+        # 4행은 비워 두되 모양만 잡는다. write_form 이 이 행의 모양을 데이터 행에 복사한다.
+        cell = sheet.cell(FIRST_DATA_ROW, column)
+        cell.font = Font(name="Dotum", size=9)
+        cell.border = border
+        cell.number_format = "#,##0_ " if column in (2, 10, 12, 13, 15) else "@"
+        cell.alignment = Alignment(horizontal="right" if column in (10, 12, 13, 15)
+                                   else "center" if column in (2, 5, 7) else "left",
+                                   vertical="center", wrap_text=True)
+    for area in ("A1:A2", "B1:B2", "C1:C2", "D1:D2", "E1:F2", "G1:H2", "I1:J1", "K1:L1",
+                 "M1:M2", "N1:N2", "O1:O2", "C3:D3", "E3:F3", "G3:H3"):
+        sheet.merge_cells(area)
+    for letter, width in zip("ABCDEFGHIJKLMNO", (6, 7.5, 37.5, 3.1, 7.5, 3.1, 12.5, 3.1, 25,
+                                                   13.75, 31.25, 13.75, 13.75, 5, 13.75)):
+        sheet.column_dimensions[letter].width = width
+    book.save(path)
+    return path
 
 
 def write_form(template: str, output: str, sheets: list[tuple[str, list[OutputRow]]],
@@ -245,8 +301,10 @@ def _guide_sheet(book, sheets: list, all_rows: list[OutputRow]) -> None:
 
     guide = book.create_sheet("대본")
     missing = sum(1 for row in all_rows if not row.code and row.basis)
+    guessed = sum(1 for row in all_rows if row.code and row.inferred)
     guide.append([f"전체 {len(all_rows):,}행 · 비목 미확정 {missing:,}행"
-                  + ("  ← 빨간 줄은 K-에듀파인에서 비목을 직접 골라야 합니다" if missing else "  · 전부 확정")])
+                  + ("  ← 빨간 줄은 K-에듀파인에서 비목을 직접 골라야 합니다" if missing else "  · 전부 확정")
+                  + (f" · 추론 {guessed:,}행 ← 노란 줄은 규칙으로 채웠으니 한 번 확인해 주세요" if guessed else "")])
     guide["A1"].font = Font(bold=True, size=12, color="C0392B" if missing else "1E7A4C")
     guide.append(["담당", "사업(카드)", "순번", "레벨", "사업항목", "원가통계비목",
                   "상세내역", "산출기초", "금액(천원)", "확인", "비고"])
@@ -254,6 +312,7 @@ def _guide_sheet(book, sheets: list, all_rows: list[OutputRow]) -> None:
         cell.font = Font(bold=True)
         cell.fill = PatternFill("solid", fgColor="EDEFF2")
     unsettled = PatternFill("solid", fgColor="FFC7CE")
+    guessed_fill = PatternFill("solid", fgColor="FFEB9C")
     for _card, block in sheets:
         for sequence, row in enumerate(block, start=1):
             guide.append([row.charge, row.card, sequence, row.level,
@@ -262,6 +321,9 @@ def _guide_sheet(book, sheets: list, all_rows: list[OutputRow]) -> None:
             if not row.code and row.basis:
                 for cell in guide[guide.max_row]:
                     cell.fill = unsettled
+            elif row.code and row.inferred:
+                for cell in guide[guide.max_row]:
+                    cell.fill = guessed_fill
     for column, width in zip("ABCDEFGHIJK", (20, 34, 6, 6, 46, 14, 12, 34, 12, 6, 40)):
         guide.column_dimensions[column].width = width
     if all_rows:

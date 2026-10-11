@@ -15,7 +15,7 @@ from pathlib import Path
 
 from bimok_resolver import BimokResolver, normalise
 from crosscheck import Report, check_bimok, check_downloaded, check_generated, check_plan, diff_forms
-from edufine_form import OutputRow, basis_text, prefix, write_form
+from edufine_form import OutputRow, basis_text, blank_template, prefix, write_form
 from plan_parser import PlanProject, parse_plan
 from ubis_review import read_adjustments, read_requests
 
@@ -72,8 +72,6 @@ class Session:
         if is_supplement_file(self.plan_path):
             self._load_supplement(step)
             return
-        if not self.last_year_path:
-            raise ValueError("작년 K-에듀파인 다운로드 파일을 선택해 주세요. 서식과 비목을 여기서 배웁니다.")
         step("사업설명서를 읽는 중…", 0.05)
         self.projects = parse_plan(self.plan_path)
         if not self.projects:
@@ -94,12 +92,18 @@ class Session:
         leaves = sum(1 for one in self.projects for item in one.items if item.is_leaf)
         step(f"사업 {len(self.projects)}개 · 산출근거 {leaves:,}행을 읽었습니다.", 0.45)
 
+        # 비목은 프로그램에 든 사전으로 채운다(2.18.0). 2번 파일은 선택이다 — 넣으면
+        # 입력본 서식을 그 파일 모양으로 만들고, 사전에 없는 기록을 더 배운다.
         self.resolver = BimokResolver()
-        learned = self.resolver.learn(self.last_year_path)
-        for extra in self.extra_last_year:
-            if extra and extra != self.last_year_path:
-                learned += self.resolver.learn(extra)
-        step(f"확정본 {len(self.resolver.sources)}부에서 비목 {learned:,}행을 배웠습니다.", 0.65)
+        learned = 0
+        for path in [self.last_year_path, *self.extra_last_year]:
+            if path and path not in self.resolver.sources:
+                learned += self.resolver.learn(path)
+        if learned:
+            step(f"{self.resolver.builtin_label} + 넣은 확정본 {len(self.resolver.sources)}부 {learned:,}행으로 "
+                 "비목을 맞춥니다.", 0.65)
+        else:
+            step(f"{self.resolver.builtin_label}으로 비목을 맞춥니다.", 0.65)
 
         if self.ubis_path:
             self.ubis = read_requests(self.ubis_path)
@@ -284,6 +288,7 @@ class Session:
                 for deeper in [key for key in counters if key > level]:
                     counters.pop(deeper)
                 code, detail, source = self.code_for(project, index)
+                inferred = bool(code) and item.is_leaf and source.startswith("추론")
                 rows.append(OutputRow(
                     charge=project.charge,
                     card=card,
@@ -294,7 +299,9 @@ class Session:
                     basis=basis_text(item.formula, item.amount) if item.is_leaf else "",
                     amount=item.amount,
                     note=(project.handover if project.handover
+                          else source if inferred
                           else "" if code or not item.is_leaf else source),
+                    inferred=inferred,
                 ))
         return [(card, groups[card]) for card in order]
 
@@ -423,8 +430,19 @@ class Session:
             raise ValueError("다음을 해결해야 입력본을 만들 수 있습니다.\n - " + "\n - ".join(reasons))
         if self.unsettled and not (allow_unsettled or force):
             raise ValueError("비목 미확정 행이 있습니다. 확인 후 진행하려면 allow_unsettled 를 켜세요.")
-        write_form(self.last_year_path, output, self.output_rows(),
-                   handover=self.output_rows(handover=True))
+        template = self.last_year_path
+        if not template:
+            # 2번 파일을 넣지 않았으면 K-에듀파인 다운로드와 같은 머리글을 직접 그린다.
+            from ui_common import year_of
+
+            template = str(Path(output).with_name(f"~서식_{Path(output).stem}.xlsx"))
+            blank_template(template, year_of(Path(self.plan_path).name))
+        try:
+            write_form(template, output, self.output_rows(),
+                       handover=self.output_rows(handover=True))
+        finally:
+            if template != self.last_year_path:
+                Path(template).unlink(missing_ok=True)
         return output
 
     # ---------------------------------------------------------------- 검증

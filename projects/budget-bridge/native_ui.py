@@ -165,7 +165,7 @@ class ProcessFlow(tk.Canvas):
     """위쪽 탭과 **같은** 다섯 단계. 예전에는 탭과 이 그림이 서로 다른 다섯 단계를
     말해서('비목 확정'이 한쪽에만 있었다) 지금 몇 번째 단계인지 헷갈렸다."""
     TITLES = ("자료 선택", "검사 결과 확인", "비목 확정", "입력본 만들기", "입력 후 대조")
-    NOTES = ("1·2번 필수(추경은 1번만)", "계산 오류 · UBIS 금액 차이", "원가통계비목 7자리 채우기",
+    NOTES = ("1번만 필수 · 2~5번은 선택", "계산 오류 · UBIS 금액 차이", "원가통계비목 7자리 채우기",
              "입력본 · 대본 · 재배정 시트", "K-에듀파인 다운로드본과 비교")
     HEIGHT = 128
 
@@ -260,7 +260,7 @@ class FilePage(tk.Frame):
         self.run.pack(side="right", padx=24, pady=12)
         self.reset = RoundedButton(bottom, "모두 빼기", app.clear_all)
         self.reset.pack(side="right", pady=12)
-        self.ready = text(bottom, "필수 자료 1·2번을 선택해 주세요.", 10, color=MUTED, anchor="w", justify="left")
+        self.ready = text(bottom, "필수 자료 1번 사업설명서를 선택해 주세요.", 10, color=MUTED, anchor="w", justify="left")
         self.ready.pack(side="left", padx=24, fill="x", expand=True)
 
         progress_holder = tk.Frame(self, bg=GROUND)
@@ -304,7 +304,7 @@ class FilePage(tk.Frame):
         text(heading, "넣어야 할 자료", 15, True, INK).pack(side="left")
         self.counter = text(heading, "", 10, True, ACCENT)
         self.counter.pack(side="right")
-        text(left, "1·2번은 꼭 필요합니다. 3·4·5번은 넣으면 검사 범위가 넓어집니다.", 9, color=MUTED,
+        text(left, "1번만 꼭 필요합니다. 2~5번은 넣으면 검사 범위가 넓어집니다.", 9, color=MUTED,
              anchor="w").pack(fill="x", pady=(0, 12))
         self.list = tk.Frame(left, bg=GROUND)
         self.list.pack(fill="x")
@@ -423,7 +423,7 @@ class FilePage(tk.Frame):
         warnings = year_warnings(paths)
         # 추경 설명서는 입력본을 만들지 않으므로 2번(K-에듀파인 파일)이 필요 없다.
         supplement = bool(getattr(self.app, "plan_is_supplement", lambda: False)())
-        needed = ("plan",) if supplement else ("plan", "last_year")
+        needed = ("plan",)            # 2번 K-에듀파인 파일은 2.18.0 부터 선택(내장 비목 사전)
         for key, row in self.rows.items():
             name = paths[key]
             # 지난번에 고른 파일을 기억해 두므로, 그새 옮기거나 지운 파일이 '✓ 선택 완료'로
@@ -448,15 +448,15 @@ class FilePage(tk.Frame):
             pick.configure(text="다른 파일" if name else "파일 선택", state="disabled" if busy else "normal")
             drop.configure(state="disabled" if busy or not name else "normal")
         required = sum(1 for k in needed if paths[k])
-        optional = sum(1 for k in ("ubis", "classes", "cards") if paths.get(k))
-        self.counter.configure(text=(f"추경 점검 · 필수 {required}/1 · 선택 {optional}/3" if supplement
-                                     else f"필수 {required}/2 · 선택 {optional}/3"))
+        optional = sum(1 for k in ("last_year", "ubis", "classes", "cards") if paths.get(k))
+        self.counter.configure(text=(f"추경 점검 · 필수 {required}/1 · 선택 {optional}/4" if supplement
+                                     else f"필수 {required}/1 · 선택 {optional}/4"))
         ready = required == len(needed)
         self.run.configure(state="normal" if ready and not busy else "disabled")
         if busy:
             message, color = "자료를 읽고 있습니다… 잠시 기다려 주세요.", MUTED
         elif not ready:
-            missing = [label for k, label in (("plan", "1번 사업설명서"), ("last_year", "2번 지난 K-에듀파인 파일"))
+            missing = [label for k, label in (("plan", "1번 사업설명서"),)
                        if not paths[k]]
             message, color = f"{' · '.join(missing)}을(를) 선택해 주세요.", MUTED
         elif warnings:
@@ -528,7 +528,7 @@ class FilePage(tk.Frame):
                  "③ 비목을 확정하고 ④ 입력본을 만듭니다. K-에듀파인에 입력한 뒤에는 ⑤ 내려받은 파일을 다시 대조합니다."),
                 ("설명서 검산 · 설명서 안의 금액", "사업설명서의 산출식을 계산하고, 항목 합계가 윗 단계·올해 요구액과 같은지 확인합니다."),
                 ("UBIS 대조 · 두 자료의 금액", "1번 사업설명서  ↔  3번 UBIS 세출요구 검토조서\n사업별 금액이 같은지 확인합니다. 3번을 넣지 않으면 이 대조만 건너뜁니다."),
-                ("입력본 만들기 · K-에듀파인 형식", "1번 사업설명서의 항목 → 올해 입력본\n2번 지난 K-에듀파인 파일에서 양식과 원가통계비목(7자리)을 배웁니다."),
+                ("입력본 만들기 · K-에듀파인 형식", "1번 사업설명서의 항목 → 올해 입력본\n원가통계비목(7자리)은 프로그램에 든 사전으로 채웁니다. 2번 파일을 넣으면 더 배웁니다."),
             )[index]
             route = ""
         heading = text(inner, title, 13, True, GUIDE_TEXT, anchor="w", justify="left")

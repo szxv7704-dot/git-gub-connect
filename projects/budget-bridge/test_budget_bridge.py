@@ -280,6 +280,12 @@ class GroupingTests(unittest.TestCase):
                               ubis_path=str(UBIS) if UBIS.exists() else "",
                               last_year_path=str(LAST_YEAR))
         cls.session.load()
+        # 이 표본은 내장 사전의 재료이기도 해서 사전을 켜면 전부 확정된다. 묶음·갈림을
+        # 보려면 미확정이 섞여 있어야 하므로 2.17.0 과 같은 조건(작년 파일 한 부)으로 맞춘다.
+        cls.session.resolver = BimokResolver(builtin=False)
+        cls.session.resolver.learn(str(LAST_YEAR))
+        cls.session.bimok_report, cls.session.resolutions = check_bimok(cls.session.projects,
+                                                                        cls.session.resolver)
 
     def test_rows_collapse_into_far_fewer_code_groups(self):
         from bimok_groups import build_groups
@@ -422,7 +428,7 @@ class ParentContextTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.resolver = BimokResolver()
+        cls.resolver = BimokResolver(builtin=False)       # 그 파일 한 부의 성질을 본다
         cls.resolver.learn(str(LAST_YEAR))
 
     def test_parent_key_is_learned(self):
@@ -520,7 +526,7 @@ class BimokScreenMatchesWarningTests(unittest.TestCase):
                                  bimok_name="총액배분사업비", bimok_code5="620-02")]
         session = Session()
         session.projects = [project, handed]
-        session.resolver = BimokResolver()
+        session.resolver = BimokResolver(builtin=False)   # 묶음 셈을 보는 시험이라 사전은 비운다
         session.bimok_report, session.resolutions = check_bimok(session.projects, session.resolver)
         return session
 
@@ -565,7 +571,7 @@ class BimokScreenMatchesWarningTests(unittest.TestCase):
                          PlanItem(depth=2, name="기본", amount=100, formula="100,000원×1회", row=4)]
         session = Session()
         session.projects = [project]
-        session.resolver = BimokResolver()
+        session.resolver = BimokResolver(builtin=False)
         session.bimok_report, session.resolutions = check_bimok(session.projects, session.resolver)
         session.overrides_by_name[("", override_key(project.items, 1))] = "2100605"
         self.assertEqual(session.code_for(project, 1)[0], "2100605")
@@ -2161,3 +2167,237 @@ class WritingCheckTests(unittest.TestCase):
                              for _p, message in messages))
         self.assertTrue(all(not one.blocking for one in report.issues))
 
+
+
+# --------------------------------------------------------------------------- 내장 비목 사전 (2.18.0)
+def _write_execution_sheet(path: str, rows: list) -> str:
+    """집행 구조 조회 서식. 머리글이 3행, 사업항목명이 열로 나뉜다. rows = [(경로, 7자리, 비목명)]."""
+    from openpyxl import Workbook
+    book = Workbook()
+    sheet = book.active
+    sheet.append([None] * 16)
+    sheet.append([None] * 16)
+    sheet.append(["집행예산구분", "단위업무", "사업항목명1", "사업항목명2", "사업항목명3", "사업항목명4",
+                  "사업항목명5", "사업항목명6", "목그룹코드", "목그룹", "세출목코드", "세출목",
+                  "세출세목코드", "세출세목", "원가통계비목코드", "원가통계비목"])
+    for names, code, bimok in rows:
+        for depth in range(1, len(names) + 1):
+            last = depth == len(names)
+            sheet.append(["재배정(예산)", "단위"] + list(names[:depth]) + [""] * (6 - depth)
+                         + ["", "", "", "", "", "", code if last else "", bimok if last else ""])
+    book.save(path)
+    return path
+
+
+def _has_builtin() -> bool:
+    try:
+        import bimok_data  # noqa: F401 - 공개 저장소에는 없다(.gitignore). build_bimok.py 로 만든다
+    except ImportError:
+        return False
+    return True
+
+
+class BuiltinDictionaryTests(unittest.TestCase):
+    """담당자가 학습 자료를 넣지 않아도 비목이 채워진다. 못 배운 줄은 빈칸이다."""
+
+    @unittest.skipUnless(_has_builtin(), "내장 사전(bimok_data.py)이 없으면 건너뛴다")
+    def test_builtin_rows_are_loaded_and_can_be_switched_off(self):
+        import bimok_data
+        loaded = BimokResolver()
+        self.assertGreater(loaded.builtin_rows, 1000)
+        self.assertIn("내장 사전", loaded.builtin_label)
+        self.assertEqual(BimokResolver(builtin=False).builtin_rows, 0)
+        self.assertNotIn("k-에듀파인 세출예산요구내역.xlsx", bimok_data.SOURCES,
+                         "숫자를 바꾼 익명화 표본이 사전에 들어가면 없는 코드를 배운다")
+        for chain, code, *_rest in bimok_data.ROWS:
+            self.assertRegex(code, r"^\d{7}$")
+            self.assertTrue(chain and all(isinstance(name, str) for name in chain))
+
+    def test_execution_sheet_is_learned(self):
+        """집행 구조 조회(사업항목명1~6 열)도 학습 재료다. 2.17.0 은 이 서식을 못 읽었다."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = _write_execution_sheet(str(Path(folder) / "재배정.xlsx"), [
+                (("교실수업개선지원", "가상연수", "협의회"), "2300201", "사업추진경비"),
+                (("교실수업개선지원", "가상연수", "강사수당", "기본"), "2100605", "강사수당")])
+            resolver = BimokResolver(builtin=False)
+            self.assertEqual(resolver.learn(path), 2)
+        found = resolver.resolve("", "기본", chain=("가상 연수", "강사수당", "기본"))
+        self.assertEqual(found.code, "2100605")
+        self.assertFalse(found.inferred, "같은 사업의 기록이면 추론이 아니다")
+
+    def test_spacing_and_notes_do_not_break_the_path(self):
+        """설명서는 띄어 쓰고 K-에듀파인은 붙여 쓴다. '※ 비고'는 이름이 아니다."""
+        resolver = BimokResolver(builtin=False)
+        resolver._add(("교육과정전문성신장워크숍", "시설임차료"), "2100702")
+        found = resolver.resolve("", "시설임차료", chain=("교육과정 전문성 신장 워크숍", "시설임차료"))
+        self.assertEqual(found.code, "2100702")
+        noted = resolver.resolve("", "시설임차료 ※ 사업종료로 미편성",
+                                 chain=("교육과정 전문성 신장 워크숍", "시설임차료 ※ 사업종료로 미편성"))
+        self.assertEqual(noted.code, "2100702")
+
+    def test_bare_name_from_another_project_is_not_used(self):
+        """이름 하나만 같은 다른 사업의 기록으로는 채우지 않는다. '인건비'는 사업마다 다르다."""
+        resolver = BimokResolver(builtin=False)
+        resolver._add(("기간제교사", "인건비"), "6200102")
+        found = resolver.resolve("", "인건비", chain=("외부안전요원지원", "인건비"))
+        self.assertIsNone(found.code)
+
+    def test_split_records_stay_blank(self):
+        """같은 경로에 코드가 둘이면 다수결로 고르지 않고 빈칸 + 후보."""
+        resolver = BimokResolver(builtin=False)
+        for _ in range(40):
+            resolver._add(("연수", "시설임차료"), "2100702")
+        resolver._add(("연수", "시설임차료"), "2100143")
+        found = resolver.resolve("", "시설임차료", chain=("연수", "시설임차료"))
+        self.assertIsNone(found.code)
+        self.assertEqual(found.candidates, ["2100143", "2100702"])
+
+    def test_context_uses_shared_ancestor(self):
+        """같은 항목명이 사업마다 다르면 이 줄과 조상이 겹치는 기록만 본다."""
+        resolver = BimokResolver(builtin=False)
+        resolver._add(("특수학교방과후", "운영", "간식비"), "2101202")
+        resolver._add(("교원연수", "운영", "간식비"), "2300201")
+        found = resolver.resolve("", "간식비", chain=("특수학교방과후", "체험", "간식비"))
+        self.assertEqual(found.code, "2101202")
+
+    def test_allowance_rule_only_from_exception_free_words(self):
+        """'○○수당 > 기본' 은 ○○ 낱말로 가른다. 자료에 예외가 하나라도 있는 낱말은 규칙이 아니다."""
+        resolver = BimokResolver(builtin=False)
+        for project in ("가", "나", "다"):
+            resolver._add((project, "강사수당", "기본"), "2100605")
+            resolver._add((project, "검토수당", "기본"), "2100607")
+        resolver._add(("라", "검토수당", "기본"), "2100605")          # 검토에 예외 하나
+        found = resolver.resolve("", "기본", chain=("새사업", "강사수당(특별)", "기본"))
+        self.assertEqual(found.code, "2100605")
+        self.assertTrue(found.inferred)
+        self.assertTrue(found.source.startswith("추론"))
+        self.assertIsNone(resolver.resolve("", "기본", chain=("새사업", "외부 검토 수당", "기본")).code)
+
+    def test_code5_limits_path_candidates(self):
+        """설명서에 목코드가 있으면 경로 후보도 그 목코드 안에서만 고른다."""
+        resolver = BimokResolver(builtin=False)
+        resolver._add(("연수", "운영비"), "2100143")
+        resolver._add(("연수", "운영비"), "6200301")
+        self.assertEqual(resolver.resolve("620-03", "운영비", chain=("연수", "운영비")).code, "6200301")
+
+    def test_inferred_rows_are_yellow_in_the_script(self):
+        project = PlanProject(name="새사업", request=200, year_request=200, had_own_items=True)
+        project.items = [PlanItem(depth=1, name="강사수당(특별)", amount=200, row=1),
+                         PlanItem(depth=2, name="기본", amount=200, formula="200,000원×1회", row=2)]
+        session = Session()
+        session.projects = [project]
+        session.resolver = BimokResolver(builtin=False)
+        for name in ("가", "나", "다"):
+            session.resolver._add((name, "강사수당", "기본"), "2100605")
+        session.bimok_report, session.resolutions = check_bimok(session.projects, session.resolver)
+        rows = [row for _card, block in session.output_rows() for row in block]
+        leaf = next(row for row in rows if row.code)
+        self.assertTrue(leaf.inferred)
+        self.assertIn("추론", leaf.note)
+
+    def test_input_form_without_last_year_file(self):
+        """2번 파일 없이도 입력본이 나오고, 다시 읽으면 K-에듀파인 서식으로 읽힌다."""
+        project = PlanProject(name="표본사업", request=300, year_request=300, had_own_items=True)
+        project.items = [PlanItem(depth=1, name="운영", amount=300, row=1),
+                         PlanItem(depth=2, name="협의회", amount=300, formula="30,000원×10회", row=2)]
+        session = Session(plan_path="2027사업별 설명서.hwpx")
+        session.projects = [project]
+        session.bimok_report, session.resolutions = check_bimok(session.projects, session.resolver)
+        with tempfile.TemporaryDirectory() as folder:
+            output = str(Path(folder) / "입력본.xlsx")
+            session.save(output, force=True)
+            self.assertEqual([one.name for one in Path(folder).iterdir()], ["입력본.xlsx"],
+                             "임시 서식 파일을 남기면 안 된다")
+            sheet = load_workbook(output).active
+            labels = " ".join(str(cell.value or "") for cell in sheet[1])
+            self.assertIn("2027년도 요구", labels)
+            self.assertIn("2026년도 예산", labels)
+            rows = read_form(output)
+        self.assertEqual([row.name.strip() for row in rows], ["1. 표본사업", "가. 운영", "1) 협의회"])
+        self.assertEqual(rows[-1].basis, "30,000원×10회=")
+
+    def test_build_bimok_drops_scrambled_sample(self):
+        """숫자를 바꾼 익명화 표본(2→7 …)은 사전에 넣지 않는다."""
+        import importlib
+        import build_bimok
+        with tempfile.TemporaryDirectory() as folder:
+            real = [(("사업", f"항목{n}"), "2100143", "일반수용비") for n in range(12)]
+            fake = [(("사업", f"항목{n}"), "27007" + f"{n:02d}", "일반수용비") for n in range(12)]
+            _write_execution_sheet(str(Path(folder) / "진짜.xlsx"), real)
+            _write_execution_sheet(str(Path(folder) / "진짜2.xlsx"), real)
+            _write_execution_sheet(str(Path(folder) / "가짜.xlsx"), fake)
+            original = build_bimok.OUTPUT
+            build_bimok.OUTPUT = Path(folder) / "bimok_data.py"
+            try:
+                self.assertEqual(build_bimok.main([folder]), 0)
+                text = build_bimok.OUTPUT.read_text(encoding="utf-8")
+            finally:
+                build_bimok.OUTPUT = original
+                importlib.reload(build_bimok)
+        self.assertIn("진짜.xlsx", text)
+        self.assertNotIn("가짜.xlsx", text)
+        self.assertNotIn("2700700", text)
+
+
+PLAN_2027 = find_sample("2027사업별 설명서_2026.9.21_9_21_26.hwpx")
+
+
+@unittest.skipUnless(PLAN_2027.exists() and PLAN.exists() and _has_builtin(),
+                     "2027 설명서 표본이나 내장 사전이 없으면 건너뛴다")
+class BuiltinDictionaryOn2027Tests(unittest.TestCase):
+    """목코드 없는 2027 설명서(1,131행)를 내장 사전으로 채운다.
+
+    정답지는 같은 해 목코드가 적힌 표본 설명서다. 그 표본도 사전의 재료이므로
+    정직하게 재려면 표본을 사전에서 빼고 잰다(앞으로의 해와 같은 조건).
+    2026-10-11 실측: 표본을 빼면 945행(83.6%) · 표본 정답과 534줄 대조해 틀림 3줄
+    (셋 다 2027년에 비목이 실제로 바뀐 줄) · 사전 전부를 쓰면 1,064행(94.1%).
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        from bimok_resolver import squeeze
+        from crosscheck import item_chain
+        cls.projects = parse_plan(str(PLAN_2027))
+        cls.chain = lambda _self, project, index: tuple(squeeze(one) for one in item_chain(project, index))
+        names = BimokResolver()
+        truth = {}
+        for project in parse_plan(str(PLAN)):
+            for index, item in enumerate(project.items):
+                if item.is_leaf and item.bimok_code5:
+                    counts = names.by_bimok_name.get((item.bimok_code5.replace("-", ""), normalise(item.bimok_name)))
+                    if counts and len(counts) == 1:
+                        truth[tuple(squeeze(one) for one in item_chain(project, index))] = next(iter(counts))
+        cls.truth = truth
+
+    def _measure(self, resolver):
+        _report, settled = check_bimok(self.projects, resolver)
+        by_name = {project.name: project for project in self.projects}
+        filled = checked = wrong = 0
+        for (name, index), resolution in settled.items():
+            if not resolution.settled:
+                continue
+            filled += 1
+            answer = self.truth.get(self.chain(by_name[name], index))
+            if answer:
+                checked += 1
+                wrong += answer != resolution.code
+        return len(settled), filled, checked, wrong
+
+    def test_without_the_answer_sheet(self):
+        total, filled, checked, wrong = self._measure(
+            BimokResolver(exclude_sources=[PLAN.name]))
+        self.assertEqual(total, 1131)
+        self.assertGreaterEqual(filled, 940, f"채움 {filled}")
+        self.assertGreaterEqual(checked, 500)
+        self.assertLessEqual(wrong, 3, f"정답 {checked}줄 중 {wrong}줄 틀림")
+
+    def test_with_everything(self):
+        total, filled, _checked, wrong = self._measure(BimokResolver())
+        self.assertGreaterEqual(filled, 1050, f"채움 {filled}/{total}")
+        self.assertEqual(wrong, 0)
+
+    def test_session_loads_without_last_year_file(self):
+        session = Session(plan_path=str(PLAN_2027))
+        session.load()
+        self.assertLess(len(session.unsettled), 90)
+        self.assertGreater(session.resolver.builtin_rows, 1000)
