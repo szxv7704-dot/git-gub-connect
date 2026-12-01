@@ -1,0 +1,13 @@
+{
+  "name": "overtime-calc",
+  "version": "0.1.0",
+  "private": true,
+  "description": "캡스 출퇴근 기록으로 초과근무확인목록의 실제초과근무시간을 채우는 도구",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "build": "node build.js"
+  },
+  "devDependencies": {
+    "exceljs": "4.4.0"
+  }
+}
