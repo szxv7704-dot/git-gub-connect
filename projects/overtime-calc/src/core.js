@@ -253,17 +253,18 @@
     var work = holiday ? null : cfg.workHours[wd] || null;
     var notes = [], check = false;
     var presence = [];
-    var N = null, O = null, nFilled = false, oFilled = false, incomplete = 0;
+    // N·O 에는 캡스에 실제로 찍힌 시각만 적는다 (채운 근무시작·종료는 계산에만 사용)
+    var N = null, O = null, incomplete = 0;
 
     rec.sessions.forEach(function (s) {
       s.notes.forEach(function (n) { notes.push(n); });
       if (s.check) check = true;
       var st = s.start, en = s.end, stFilled = false, enFilled = false;
-      if (st == null && work) { st = work[0]; stFilled = true; notes.push('출근 기록 없음 → 평일 근무시작 ' + fmtClock(work[0]).text + '로 봄'); }
-      if (en == null && work) { en = work[1]; enFilled = true; notes.push('퇴근 기록 없음 → 평일 근무종료 ' + fmtClock(work[1]).text + '로 봄'); }
+      if (st == null && work) { st = work[0]; stFilled = true; notes.push('출근 기록 없음 → 시작시간 비움, 계산은 평일 근무시작 ' + fmtClock(work[0]).text + '부터'); }
+      if (en == null && work) { en = work[1]; enFilled = true; notes.push('퇴근 기록 없음 → 종료시간 비움, 계산은 평일 근무종료 ' + fmtClock(work[1]).text + '까지'); }
 
-      if (st != null && (N == null || st < N)) { N = st; nFilled = stFilled; }
-      if (en != null && (O == null || en > O)) { O = en; oFilled = enFilled; }
+      if (s.start != null && (N == null || s.start < N)) N = s.start;
+      if (s.end != null && (O == null || s.end > O)) O = s.end;
 
       if (st == null || en == null) {
         check = true; incomplete++;
@@ -300,7 +301,7 @@
 
     return {
       holiday: holiday, weekday: WEEK_KO[wd], work: work,
-      N: N, O: O, nFilled: nFilled, oFilled: oFilled,
+      N: N, O: O,
       presence: presence, counted: counted, deducted: deducted, S: S,
       check: check, notes: notes
     };
