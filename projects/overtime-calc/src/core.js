@@ -286,7 +286,7 @@
     });
     presence = merge(presence);
 
-    var S = null, counted = null, deducted = 0;
+    var S = null, Sraw = null, counted = null, deducted = 0;
     // 계산 가능한 구간이 하나도 없으면 시간합을 비워 둔다(00:00과 구분)
     if (apply && apply.I != null && apply.J != null && !(incomplete && !presence.length)) {
       var I = apply.I, J = apply.J;
@@ -294,7 +294,7 @@
       counted = intersect(presence, I, J);
       if (work) counted = subtract(counted, work[0], work[1]);
       counted = merge(counted);
-      S = total(counted);
+      S = Sraw = total(counted);
       if (!holiday && S > 0) { deducted = Math.min(S, cfg.weekdayDeduction); S -= deducted; }
     }
     if (O != null && O >= DAY) notes.push('자정 넘어 퇴근(익일 ' + fmtClock(O).text + ')');
@@ -302,7 +302,7 @@
     return {
       holiday: holiday, weekday: WEEK_KO[wd], work: work,
       N: N, O: O,
-      presence: presence, counted: counted, deducted: deducted, S: S,
+      presence: presence, counted: counted, Sraw: Sraw, deducted: deducted, S: S,
       check: check, notes: notes
     };
   }
@@ -357,14 +357,29 @@
       res.check = c.check;
       res.notes = c.notes.slice();
       if (r.I == null || r.J == null) { res.check = true; res.notes.push('신청시간(I/J)을 읽을 수 없어 시간합 계산 안 함'); }
-      if (keyCount[r._key] > 1) { res.check = true; res.notes.push('같은 날 신청이 ' + keyCount[r._key] + '건' + (c.holiday ? ' → 각 신청시간대로 따로 계산' : ' → 평일 1시간 공제가 건마다 적용됨, 확인 필요')); }
+      if (keyCount[r._key] > 1) { res.check = true; res.notes.push('같은 날 신청이 ' + keyCount[r._key] + '건' + (c.holiday ? ' → 각 신청시간대로 따로 계산' : ' → 평일 1시간 공제는 하루 한 번(앞 건부터)')); }
       if (homonym[normName(r.nameRaw)]) { res.check = true; res.notes.push('동명이인 가능 → 캡스 기록이 누구 것인지 확인 필요'); }
       if (c.work && r.G != null && r.H != null && (r.G !== c.work[0] || r.H !== c.work[1])) {
         res.notes.push('개인근무시간(' + fmtClock(r.G).text + '~' + fmtClock(r.H).text + ')과 기준 근무시간(' +
           fmtClock(c.work[0]).text + '~' + fmtClock(c.work[1]).text + ')이 다름 → 기준 근무시간으로 계산');
-        res.check = true;
       }
       return res;
+    });
+
+    // 평일 1시간(저녁) 공제는 사람·날짜당 한 번: 같은 날 신청이 여러 건이면 앞 건부터 공제
+    var groups = {};
+    results.forEach(function (res) {
+      if (res.matched && keyCount[res.row._key] > 1) (groups[res.row._key] = groups[res.row._key] || []).push(res);
+    });
+    Object.keys(groups).forEach(function (k) {
+      var left = cfg.weekdayDeduction;
+      groups[k].forEach(function (res) {
+        var c = res.calc;
+        if (c.holiday || c.Sraw == null) return;
+        c.deducted = Math.min(c.Sraw, left);
+        left -= c.deducted;
+        c.S = c.Sraw - c.deducted;
+      });
     });
 
     var unmatched = Object.keys(records).map(function (k) { return records[k]; })
